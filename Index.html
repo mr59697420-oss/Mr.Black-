@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Jarvis — Voice Assistant (OpenRouter)</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Segoe WP,Helvetica,Arial; margin:0; padding:16px; background:#0b1020; color:#e6eef8}
+    header{display:flex;align-items:center;gap:12px}
+    h1{font-size:18px;margin:0}
+    .card{background:#0f1a2b;border-radius:10px;padding:12px;margin-top:12px}
+    button{background:#1b6fff;color:white;border:none;padding:10px;border-radius:8px;cursor:pointer}
+    button.secondary{background:#2b3a55}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+    textarea{width:100%;min-height:80px;border-radius:8px;padding:8px;border:1px solid #263445;background:#071126;color:#e6eef8}
+    .log{max-height:320px;overflow:auto;margin-top:12px;padding:8px;border-radius:8px;background:#061322;border:1px solid #13324a}
+    .entry{padding:8px;border-bottom:1px dashed rgba(255,255,255,0.03)}
+    .entry.user{color:#9ad1ff}
+    .entry.jarvis{color:#cfe6c7}
+    label{font-size:13px;color:#9fb8d8}
+    select{padding:8px;border-radius:8px;border:1px solid #203748;background:#071126;color:#e6eef8}
+    .small{font-size:12px;color:#98b2ce}
+    .danger{background:#ff4d5a}
+    footer{margin-top:16px;font-size:12px;color:#90b0d4}
+    .row{display:flex;gap:8px;align-items:center}
+  </style>
+</head>
+<body>
+  <header>
+    <img src="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='42' height='42'><rect rx='8' width='42' height='42' fill='%231b6fff'/><text x='50%' y='56%' font-size='20' text-anchor='middle' fill='white' font-family='Arial'>J</text></svg>" alt="Jarvis">
+    <div>
+      <h1>Jarvis — Voice Assistant (OpenRouter)</h1>
+      <div class="small">Speak, type or tap actions. Select language for recognition and responses.</div>
+    </div>
+  </header>
+
+  <div class="card">
+    <label>OpenRouter API key (paste your key here) — WARNING: exposing keys in client is insecure</label>
+    <input id="apiKey" style="width:100%;margin-top:8px;padding:8px;border-radius:8px;border:1px solid #203748;background:#071126;color:#e6eef8" placeholder="sk-..." />
+    <div class="row" style="margin-top:8px">
+      <label style="min-width:80px">Language</label>
+      <select id="lang">
+        <option value="en-US" selected>English</option>
+        <option value="hi-IN">Hindi</option>
+        <option value="zh-CN">Chinese (Simplified)</option>
+        <option value="ru-RU">Russian</option>
+        <option value="ja-JP">Japanese</option>
+        <option value="es-ES">Spanish</option>
+      </select>
+      <button id="startRec">🎤 Start Listening</button>
+      <button id="stopRec" class="secondary">⏹ Stop</button>
+      <button id="send" class="secondary">Send Text</button>
+    </div>
+
+    <label style="margin-top:8px">Type a message / command</label>
+    <textarea id="prompt" placeholder="Ask Jarvis something..."></textarea>
+
+    <div class="controls">
+      <button id="speakResp">🔊 Speak Last Response</button>
+      <button id="toggleTorch" class="secondary">🔦 Toggle Torch</button>
+      <button id="vibrate" class="secondary">📳 Vibrate</button>
+      <button id="share" class="secondary">🔗 Share</button>
+      <button id="notify" class="secondary">🔔 Notify</button>
+      <button id="call" class="secondary">📞 Call</button>
+      <button id="sms" class="secondary">✉️ SMS</button>
+      <button id="camera" class="secondary">📸 Camera</button>
+      <button id="locationBtn" class="secondary">📍 Location</button>
+      <button id="weatherBtn" class="secondary">☁️ Weather</button>
+      <button id="batteryBtn" class="secondary">🔋 Battery</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <label>Conversation log</label>
+    <div id="log" class="log" role="log" aria-live="polite"></div>
+  </div>
+
+  <footer>
+    Tips: Use short commands like "call +123456789", "send sms to +123456789: Hi", "what's the weather", "turn on torch". Torch/camera features are best-effort and depend on your browser/device.
+  </footer>
+
+  <script>
+  // ============= CONFIG =============
+  // Insert your OpenRouter key below (or paste into the input field in the UI)
+  // WARNING: placing API keys client-side is insecure. For production, use a server proxy.
+  const DEFAULT_OPENROUTER_API_KEY = ""; // optional default
+  const OPENROUTER_ENDPOINT = "https://api.openrouter.ai/v1/chat/completions"; // may change - replace if necessary
+  const OPENROUTER_MODEL = "gpt-4o-mini"; // replace with a model name you have access to if needed
+
+  // ============= UI & state =============
+  const apiKeyInput = document.getElementById('apiKey');
+  apiKeyInput.value = DEFAULT_OPENROUTER_API_KEY;
+  const logEl = document.getElementById('log');
+  const promptEl = document.getElementById('prompt');
+  const langEl = document.getElementById('lang');
+  const startRecBtn = document.getElementById('startRec');
+  const stopRecBtn = document.getElementById('stopRec');
+  const sendBtn = document.getElementById('send');
+  const speakRespBtn = document.getElementById('speakResp');
+  const toggleTorchBtn = document.getElementById('toggleTorch');
+  const vibrateBtn = document.getElementById('vibrate');
+  const shareBtn = document.getElementById('share');
+  const notifyBtn = document.getElementById('notify');
+  const callBtn = document.getElementById('call');
+  const smsBtn = document.getElementById('sms');
+  const cameraBtn = document.getElementById('camera');
+  const locationBtn = document.getElementById('locationBtn');
+  const weatherBtn = document.getElementById('weatherBtn');
+  const batteryBtn = document.getElementById('batteryBtn');
+
+  let lastJarvisResponse = "";
+  let conversation = []; // keep local conversation; you can store in localStorage if desired
+  let recognition = null;
+  let mediaStream = null;
+  let torchOn = false;
+  let videoTrack = null;
+
+  // ============= Utilities =============
+  function log(userOrJarvis, text) {
+    const div = document.createElement('div');
+    div.className = 'entry ' + (userOrJarvis === 'user' ? 'user' : 'jarvis');
+    const time = new Date().toLocaleTimeString();
+    div.innerHTML = '<strong>' + (userOrJarvis==='user' ? 'You' : 'Jarvis') + ' ('+time+')</strong><div>' + escapeHtml(text) + '</div>';
+    logEl.prepend(div);
+  }
+  function escapeHtml(s){ return s ? s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') : ''; }
+  function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
+
+  // ============= Speech Recognition =============
+  function setupRecognition() {
+    window.SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if(!window.SpeechRecognition){
+      startRecBtn.disabled = true;
+      alert("Speech recognition not supported in this browser. Use Chrome on Android for best results.");
+      return;
+    }
+    recognition = new window.SpeechRecognition();
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.lang = langEl.value || 'en-US';
+    recognition.onstart = () => { startRecBtn.textContent = 'Listening…'; }
+    recognition.onend = () => { startRecBtn.textContent = '🎤 Start Listening'; }
+    recognition.onerror = (e) => { console.error('Recognition error', e); }
+    let interim = '';
+    recognition.onresult = (ev) => {
+      interim = '';
+      let final = '';
+      for(let i=0;i<ev.results.length;i++){
+        if(ev.results[i].isFinal) final += ev.results[i][0].transcript;
+        else interim += ev.results[i][0].transcript;
+      }
+      promptEl.value = final || interim;
+      if(final){
+        // finished phrase
+        handleUserQuery(final);
+      }
+    };
+  }
+
+  // ============= Text-to-Speech =============
+  let voices = [];
+  function loadVoices(){
+    voices = speechSynthesis.getVoices() || [];
+  }
+  window.speechSynthesis.onvoiceschanged = loadVoices;
+  loadVoices();
+
+  function speak(text, lang) {
+    if(!('speechSynthesis' in window)) return;
+    const ut = new SpeechSynthesisUtterance(text);
+    ut.lang = lang || langEl.value || 'en-US';
+    // try to pick a matching voice
+    const v = voices.find(v=>v.lang && v.lang.startsWith(ut.lang.split('-')[0]));
+    if(v) ut.voice = v;
+    ut.rate = 1;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(ut);
+  }
+
+  // ============= OpenRouter call =============
+  async function callOpenRouter(promptText, languageCode) {
+    const key = (apiKeyInput.value || '').trim();
+    if(!key){
+      alert('Please paste your OpenRouter API key in the OpenRouter API key field.');
+      throw new Error('Missing API key');
+    }
+    const systemMsg = {
+      role: "system",
+      content: `You are Jarvis, a helpful assistant. Respond concisely and in the language requested. The user language code: ${languageCode}. If the user asks for real-time info (weather, time, location, battery), you may ask the browser to fetch it or the assistant should instruct to allow browser access.`
+    };
+    const userMsg = { role:"user", content: promptText };
+    const body = {
+      model: OPENROUTER_MODEL,
+      messages: [systemMsg, userMsg],
+      temperature: 0.6,
+      max_tokens: 800
+    };
+
+    try {
+      const res = await fetch(OPENROUTER_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "Content-Type":"application/json",
+          "Authorization":"Bearer " + key
+        },
+        body: JSON.stringify(body)
+      });
+      if(!res.ok){
+        const txt = await res.text();
+        console.error("OpenRouter error", res.status, txt);
+        throw new Error(`OpenRouter error: ${res.status} ${txt}`);
+      }
+      const data = await res.json();
+      // Response shape may vary; try to get the assistant reply.
+      let reply = "";
+      if(data.choices && data.choices.length && data.choices[0].message) {
+        reply = data.choices[0].message.content;
+      } else if(data.output && data.output[0] && data.output[0].content) {
+        // handle alternate shapes
+        reply = data.output[0].content[0].text || JSON.stringify(data.output);
+      } else {
+        reply = JSON.stringify(data);
+      }
+      return reply;
+    } catch (err) {
+      console.error(err);
+      throw err;
+    }
+  }
+
+  // ============= High-level query handling =============
+  async function handleUserQuery(text){
+    text = (text || '').trim();
+    if(!text) return;
+    log('user', text);
+    promptEl.value = text;
+    // First check for quick local commands (so it's faster and can control device)
+    const lower = text.toLowerCase();
+
+    // Short-circuit: call
+    const callMatch = text.match(/call\s+([+\d][\d\s-]+)/i);
+    if(callMatch){
+      const tel = callMatch[1].replace(/\s+/g,'');
+      window.location.href = 'tel:' + tel;
+      return;
+    }
+    // sms: "send sms to +123: Hello"
+    const smsMatch = text.match(/sms\s+to\s+([+\d][\d\s-]+):?\s*(.*)/i) || text.match(/send\s+sms\s+to\s+([+\d][\d\s-]+):?\s*(.*)/i);
+    if(smsMatch){
+      const tel = smsMatch[1].replace(/\s+/g,'');
+      const body = encodeURIComponent(smsMatch[2] || '');
+      window.location.href = 'sms:' + tel + (body ? '?body=' + body : '');
+      return;
+    }
+
+    // weather/local time/location/battery quick answers using local browser APIs
+    if(/weather|temperature|forecast/i.test(lower)){
+      await doWeather();
+      return;
+    }
+    if(/\btime\b/i.test(lower) && !/\btimezone\b/.test(lower)){
+      const t = new Date().toLocaleString();
+      respondAndSpeak(`Local time is ${t}`);
+      return;
+    }
+    if(/location|where am i|my location/i.test(lower)){
+      await doLocation();
+      return;
+    }
+    if(/battery|charge level|battery status/i.test(lower)){
+      await doBattery();
+      return;
+    }
+
+    // if user asks "turn on torch" or "toggle torch"
+    if(/\btorch|flashlight|turn on torch|turn on flashlight|turn off torch/i.test(lower)){
+      toggleTorch();
+      return;
+    }
+
+    // Otherwise send to OpenRouter
+    try {
+      showBusy(true);
+      const langCode = langEl.value || 'en-US';
+      const reply = await callOpenRouter(text, langCode);
+      lastJarvisResponse = reply;
+      conversation.push({user:text, jarvis:reply});
+      respondAndSpeak(reply);
+    } catch (err) {
+      respondAndSpeak("I couldn't reach the language model. " + (err.message || ""));
+    } finally {
+      showBusy(false);
+    }
+  }
+
+  function respondAndSpeak(reply){
+    log('jarvis', reply);
+    lastJarvisResponse = reply;
+    // speak in selected lang
+    const lang = langEl.value || 'en-US';
+    speak(reply, lang);
+  }
+
+  function showBusy(busy){
+    if(busy){
+      sendBtn.disabled = true;
+      startRecBtn.disabled = true;
+      startRecBtn.textContent = 'Working…';
+    } else {
+      sendBtn.disabled = false;
+      startRecBtn.disabled = false;
+      startRecBtn.textContent = '🎤 Start Listening';
+    }
+  }
+
+  // ============= Phone & sensor helpers =============
+  async function doLocation(){
+    if(!navigator.geolocation){
+      respondAndSpeak("Geolocation not supported by this browser.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(async pos=>{
+      const lat = pos.coords.latitude.toFixed(5);
+      const lon = pos.coords.longitude.toFixed(5);
+      const msg = `You are at latitude ${lat}, longitude ${lon}.`;
+      respondAndSpeak(msg);
+    }, err=>{
+      respondAndSpeak("Unable to get location: " + err.message);
+    }, {enableHighAccuracy:true, timeout:10000});
+  }
+
+  async function doWeather(){
+    if(!navigator.geolocation){
+      respondAndSpeak("Geolocation not supported by this browser, so I can't get local weather.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(async pos=>{
+      const lat = pos.coords.latitude;
+      const lon = pos.coords.longitude;
+      // Use open-meteo (no API key) for quick weather
+      try{
+        const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true&temperature_unit=celsius`);
+        const j = await res.json();
+        if(j && j.current_weather){
+          const temp = j.current_weather.temperature;
+          const wind = j.current_weather.windspeed;
+          const weather = `Current temperature ${temp}°C, wind ${wind} km/h.`;
+          respondAndSpeak(weather);
+        } else {
+          respondAndSpeak("Couldn't get weather details.");
+        }
+      }catch(e){
+        respondAndSpeak("Error fetching weather: " + e.message);
+      }
+    }, err=>{
+      respondAndSpeak("Unable to get location for weather: " + err.message);
+    }, {enableHighAccuracy:true, timeout:10000});
+  }
+
+  async function doBattery(){
+    if(!('getBattery' in navigator)){
+      respondAndSpeak("Battery API not supported.");
+      return;
+    }
+    try{
+      const b = await navigator.getBattery();
+      const pct = Math.round(b.level * 100);
+      const charging = b.charging ? 'charging' : 'not charging';
+      respondAndSpeak(`Battery is ${pct}% and ${charging}.`);
+    }catch(e){
+      respondAndSpeak("Error reading battery: " + e.message);
+    }
+  }
+
+  async function toggleTorch(){
+    // Best-effort: try to get the environment camera and set torch constraint
+    try {
+      if(!mediaStream){
+        mediaStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});
+        videoTrack = mediaStream.getVideoTracks()[0];
+      }
+      if(!videoTrack) throw new Error('No video track available.');
+      const capabilities = videoTrack.getCapabilities ? videoTrack.getCapabilities() : {};
+      if(capabilities.torch || ('torch' in capabilities)){
+        torchOn = !torchOn;
+        await videoTrack.applyConstraints({advanced:[{torch: torchOn}]});
+        respondAndSpeak(torchOn ? "Torch turned on." : "Torch turned off.");
+      } else {
+        // try ImageCapture fallback
+        try {
+          const ImageCapture = window.ImageCapture;
+          if(ImageCapture){
+            const ic = new ImageCapture(videoTrack);
+            const cap = await ic.getPhotoCapabilities();
+            if(cap && cap.fillLightMode && cap.fillLightMode.includes('torch')){
+              torchOn = !torchOn;
+              await videoTrack.applyConstraints({advanced:[{torch: torchOn}]});
+              respondAndSpeak(torchOn ? "Torch turned on." : "Torch turned off.");
+              return;
+            }
+          }
+          respondAndSpeak("Torch control not supported on this device/browser.");
+        } catch(e){
+          console.warn(e);
+          respondAndSpeak("Torch control not supported on this device/browser.");
+        }
+      }
+    } catch (err){
+      console.error(err);
+      respondAndSpeak("Couldn't access camera for torch: " + (err.message || err));
+    }
+  }
+
+  // ============= Other small features =============
+  vibrateBtn.addEventListener('click', ()=>{ navigator.vibrate ? navigator.vibrate([200,100,200]) : alert('Vibrate not supported'); });
+  shareBtn.addEventListener('click', async ()=>{
+    try{
+      if(navigator.share){
+        await navigator.share({title:'Jarvis', text: lastJarvisResponse || 'Jarvis response', url: location.href});
+      } else {
+        await navigator.clipboard.writeText(lastJarvisResponse || '');
+        alert('Copied response to clipboard (no native share available).');
+      }
+    }catch(e){ alert('Share failed: ' + e.message); }
+  });
+  notifyBtn.addEventListener('click', async ()=>{
+    if(!("Notification" in window)) { alert('Notifications not supported'); return; }
+    if(Notification.permission === 'granted'){
+      new Notification('Jarvis', {body: lastJarvisResponse || 'Hi from Jarvis'});
+    } else {
+      const p = await Notification.requestPermission();
+      if(p === 'granted') new Notification('Jarvis', {body: lastJarvisResponse || 'Hi from Jarvis'});
+      else alert('Notifications permission denied');
+    }
+  });
+  callBtn.addEventListener('click', ()=>{ const tel = prompt('Enter phone number (with country code)'); if(tel) window.location.href = 'tel:' + tel; });
+  smsBtn.addEventListener('click', ()=>{ const tel = prompt('Enter phone number (with country code)'); const body = prompt('Message body'); if(tel) window.location.href = 'sms:' + tel + (body ? '?body=' + encodeURIComponent(body) : ''); });
+  cameraBtn.addEventListener('click', async ()=>{
+    try{
+      const s = await navigator.mediaDevices.getUserMedia({video:true});
+      const v = document.createElement('video');
+      v.autoplay = true; v.playsInline = true;
+      v.srcObject = s;
+      const w = window.open('', '_blank');
+      if(w){
+        w.document.title = 'Camera (close to stop)';
+        w.document.body.style.margin = '0';
+        w.document.body.appendChild(v);
+      } else {
+        alert('Popup blocked — allow popups to open camera preview');
+      }
+    } catch(e){
+      alert('Camera access failed: ' + e.message);
+    }
+  });
+  locationBtn.addEventListener('click', doLocation);
+  weatherBtn.addEventListener('click', doWeather);
+  batteryBtn.addEventListener('click', doBattery);
+
+  // ============= UI Buttons =============
+  startRecBtn.addEventListener('click', ()=> {
+    if(!recognition) setupRecognition();
+    if(!recognition) return;
+    recognition.lang = langEl.value || 'en-US';
+    recognition.start();
+  });
+  stopRecBtn.addEventListener('click', ()=> { if(recognition) recognition.stop(); });
+  sendBtn.addEventListener('click', ()=> handleUserQuery(promptEl.value));
+
+  speakRespBtn.addEventListener('click', ()=> { if(lastJarvisResponse) speak(lastJarvisResponse, langEl.value); else alert('No response yet'); });
+
+  // Enter key sends
+  promptEl.addEventListener('keydown', (e)=>{ if(e.key==='Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); handleUserQuery(promptEl.value); } });
+
+  // Initialize
+  setupRecognition();
+  loadVoices();
+  log('jarvis', 'Jarvis ready. Select language, allow permissions, then press Start Listening or type a message and press Send.');
+
+  // Save conversation to localStorage when pag
